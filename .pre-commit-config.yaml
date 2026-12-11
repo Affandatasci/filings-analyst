@@ -1,0 +1,20 @@
+# Turn 1: checks that run on your own computer, before a commit and before a push.
+# One time:   python -m pip install pre-commit
+#             pre-commit install --hook-type pre-commit --hook-type pre-push
+# Both hooks are local: they run files of this project, download nothing and never call Claude.
+# To skip them once (not recommended):  git commit --no-verify
+repos:
+  - repo: local
+    hooks:
+      - id: guard
+        name: guard (no keys, PDFs, question files or big files)
+        entry: python scripts/guard_commit.py
+        language: system
+        pass_filenames: true
+      - id: quick-tests
+        name: tests (free, no Claude call)
+        entry: python -m pytest -q -x
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

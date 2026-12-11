@@ -259,11 +259,47 @@ def _hide_personal_data(text):
         return text
 
 
+NEW_COLUMNS = ("model", "calls", "search_seconds", "queries", "whole_pages", "pieces", "search_problem")  # added in turn 1 (see db/schema.sql)
+KEEP_QUERIES = 6  # search lines kept in one record
+_WARNED = []
+
+
+def search_facts(result):
+    """What the search did for one answer, as plain data for the log and the trace: the search lines (from the lookup events and from
+    the search_filings steps of the agent), the pages sent whole, and why a rewrite or a page read fell back. Never raises."""
+    queries, pages, problems = [], 0, []
+    try:
+        for event in getattr(result, "events", None) or []:
+            stage = event.get("stage")
+            if stage == "lookup":
+                lines = event.get("queries") or []
+                pages += int(event.get("whole_pages") or 0)
+                problems += [_clip(event[name], 160) for name in ("problem", "page_problem") if event.get(name)]
+            elif stage == "agent" and event.get("tool") == "search_filings":
+                lines = [(event.get("args") or {}).get("query")]
+            else:
+                continue
+            for line in lines:
+                text = _clip(" ".join(str(line or "").split()), 300)
+                if text and text not in queries and len(queries) < KEEP_QUERIES:
+                    queries.append(text)
+    except Exception:  # noqa: BLE001 - a log helper must not stop an answer
+        pass
+    return {"queries": queries, "whole_pages": pages, "search_problem": "; ".join(problems)[:300]}
+
+
+def lacks_new_columns(err):
+    """True when Supabase says the table has no column for something in the record (the SQL of db\\schema.sql was not run since turn 1)."""
+    text = str(err).lower()
+    return "schema cache" in text or "pgrst204" in text or ("column" in text and "does not exist" in text)
+
+
 def request_record(result, mode="plain", session="", source="app"):
     """One log record from a finished Answer. The question is the one that went through the input guard, the answer the
     one that came out of the output guard. The raw reply from Claude is never kept."""
     events = result.events or []
     answered = not result.blocked
+    facts = search_facts(result)
     return {
         "source": source,
         "session": session or "",
@@ -282,6 +318,13 @@ def request_record(result, mode="plain", session="", source="app"):
         "pii_hidden": any(event.get("stage") == "pii" for event in events),
         "injection": any(event.get("stage") == "injection" for event in events),
         "no_citation": bool(answered and result.found and not result.citations),
+        "model": str(getattr(result, "model", "") or ""),
+        "calls": int(getattr(result, "calls", 0) or 0),
+        "search_seconds": round(float(getattr(result, "search_seconds", 0.0) or 0.0), 3),
+        "queries": facts["queries"],
+        "whole_pages": facts["whole_pages"],
+        "pieces": len(getattr(result, "hits", None) or []),
+        "search_problem": facts["search_problem"],
     }
 
 
@@ -320,7 +363,16 @@ def log_request(result, mode="plain", session="", source="app", client=None):
         TALLY.append((now_utc(), float(result.cost_cents)))
 
     def save(store):
-        saved = store.insert(REQUESTS, request_record(result, mode, session, source))
+        record = request_record(result, mode, session, source)
+        try:
+            saved = store.insert(REQUESTS, record)
+        except StoreError as err:
+            if not lacks_new_columns(err):
+                raise
+            if not _WARNED:
+                _WARNED.append(True)
+                log.warning("the requests table has no search columns yet, so only the older columns are saved. Run db\\schema.sql in the Supabase SQL Editor once.")
+            saved = store.insert(REQUESTS, {key: value for key, value in record.items() if key not in NEW_COLUMNS})
         return (saved or {}).get("id")
 
     return _safe(save, None, client)

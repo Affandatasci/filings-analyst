@@ -38,6 +38,7 @@ SUPABASE_KEY = _secret("SUPABASE_KEY")
 LANGSMITH_API_KEY = _secret("LANGSMITH_API_KEY")
 GEMINI_API_KEY = _secret("GEMINI_API_KEY")
 GROQ_API_KEY = _secret("GROQ_API_KEY")
+DATABASE_URL = _secret("DATABASE_URL")  # turn 2: the Postgres address for the SQL report (db\engine.py). Optional.
 
 # ---- Models ----
 CLAUDE_MODEL = "claude-haiku-5-5"
@@ -68,6 +69,10 @@ PIECE_HARD_STOP = 480  # no piece may be longer (bge small stops at 512)
 TOP_K = 5
 PAGE_OFFSET = 1  # the question file counts pages from 0, our pages start at 1 (checked on all 103 questions)
 QDRANT_SEARCH = "query_points"  # or "search"; set after Day 1 check 2
+# Turn 4: where the bot searches the pieces. qdrant (the default) or pgvector: the table filing_chunks in the Postgres of DATABASE_URL (python -m db.pgvector copy --yes).
+SEARCH_BACKEND = (_secret("SEARCH_BACKEND") or "qdrant").strip().lower()
+if SEARCH_BACKEND not in ("qdrant", "pgvector"):
+    raise SystemExit(f"SEARCH_BACKEND must be qdrant or pgvector, not '{SEARCH_BACKEND}'. Check config.py and .env.")
 FILTER_MODE = "company+year"  # experiment 4 on 85 questions: company+year 51 found, company 46, off 43 
 
 # ---- What the bot does with a question before and after the search (bot/lookup.py) ----

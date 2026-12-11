@@ -97,3 +97,13 @@ Chosen: rewrite_v2 stays. rewrite_v3 finds 63 of 85 (rank score 0.625) against 6
 Chosen: filings_v1 stays (header line on, small model, pieces of about 400 tokens). Nothing beat it by 2 questions.
 The header line is worth 17 questions (62 against 45). The large model finds the page among the best 5 more often (70 against 66)
 but ranks it lower, so the pages the bot reads match fewer (61 against 62). Context lines lost 7, pieces of 250 tokens lost 6, and pieces of 480 tokens tie.
+### Reranker test (2026-12-05 20:21)
+85 questions, search only, filter company+year. Backend none, pool 20.
+
+| variant | right page found | MRR | first place |
+|---|---|---|---|
+| now: best 5 of the search | 66 of 85 | 0.636 | 47 of 85 |
+| most possible: right page anywhere in the top 20 | 72 of 85 | 0.643 | 47 of 85 |
+
+Chosen: (write your choice and the reason here)
+

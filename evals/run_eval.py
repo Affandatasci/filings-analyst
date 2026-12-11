@@ -15,6 +15,8 @@ Other options: --filter off|company|company+year   --k N (pieces sent to the bot
                --neighbors off|on|2   also send the pages before and after the whole pages (about 2.6 times the text with on; config.NEIGHBOR_PAGES)
                --ids 01928,00735      only these questions of the split: a cheap test of one change (saved as <tag>_<split>_ids<N>.json)
 The holdout is opened once, in the last run: --split holdout needs --final, and a second time needs --again.
+A run that is cut short (Ctrl+C, a closed window, a crash, the spend fuse) keeps every finished question in
+results\\runs\\<name>.progress.jsonl. The same command with --resume asks only the missing questions (turn 7).
 
 Saves results\\runs\\<tag>_<split>.json (a --limit run adds _first<N>; that folder is kept out of Git: it holds the
 text of the pieces) and results\\report_<tag>_<split>.txt. The file holds no question text and no reference answer.
@@ -96,6 +98,106 @@ def save_run(run, path):
     os.replace(temp, path)  # the file is never half written
 
 
+# ---------- turn 7: a run that is cut short keeps what it finished ----------
+# Every finished question is added to results\runs\<run>.progress.jsonl at once (the first line holds the settings). Ctrl+C, a closed window,
+# a crash or the spend fuse then lose at most the question that was running. The same command with --resume asks only the missing questions.
+# The progress file is deleted when the run is complete. It holds the pieces of the answers, so the folder keeps it out of Git like the run files.
+
+PROGRESS_SUFFIX = ".progress.jsonl"
+
+
+def progress_path(run_path):
+    """Where the finished questions of a run are kept while it runs: next to the run file, for example base_test.progress.jsonl."""
+    return run_path.with_name(run_path.stem + PROGRESS_SUFFIX)
+
+
+def start_progress(path, settings, cases):
+    """Begin a progress file with one header line: the settings and the question ids. Returns False when it could not be written."""
+    header = {"progress": 1, "settings": settings, "ids": [case.id for case in cases], "started": datetime.now().isoformat(timespec="seconds")}
+    try:
+        ensure_private_folder(path.parent)
+        path.write_text(json.dumps(header, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
+def add_progress(path, item):
+    """Add one finished question to the progress file at once. Returns False when it could not be written (the run goes on)."""
+    try:
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"item": item}, ensure_ascii=False, default=str) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError:
+        return False
+    return True
+
+
+def read_progress(path):
+    """(header, items) of a progress file. Exits with one plain sentence when there is none or it cannot be trusted.
+
+    A line that was cut off by a crash is skipped. A question that appears twice (it was asked again) counts with its last entry.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        sys.exit(f"There is no saved progress to resume ({path.name}). Run the command without --resume.")
+    header, items = None, {}
+    for line in lines:
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        if "progress" in data and header is None:
+            header = data
+        elif isinstance(data.get("item"), dict) and data["item"].get("id"):
+            items[data["item"]["id"]] = data["item"]
+    if header is None:
+        sys.exit(f"{path.name} has no header line, so it cannot be trusted. Delete it and run again without --resume.")
+    return header, list(items.values())
+
+
+def count_progress(path):
+    """How many finished questions a progress file holds (the header line is not counted)."""
+    try:
+        return max(len(path.read_text(encoding="utf-8").splitlines()) - 1, 0)
+    except OSError:
+        return 0
+
+
+def remove_progress(path):
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def finished(item, judging):
+    """Is a saved question done, so that a resume keeps it? One whose answer failed is asked again.
+    So is one whose judge call was cut off by the spend fuse. A judge that failed for another reason is kept: asking again would pay for the answer twice."""
+    if item.get("error"):
+        return False
+    if judging and item.get("judge") is None and not item.get("judge_error"):
+        return False
+    return True
+
+
+def resume_problem(header, settings, cases, name):
+    """Why the saved progress does not belong to this command, or an empty string. Mixed settings would make one run that means nothing."""
+    saved = header.get("settings") or {}
+    now = json.loads(json.dumps(settings, ensure_ascii=False, default=str))
+    changed = sorted(key for key in set(saved) | set(now) if saved.get(key) != now.get(key))
+    if changed:
+        parts = [f"{key}: {str(saved.get(key))[:40]} then, {str(now.get(key))[:40]} now" for key in changed[:3]]
+        return f"The saved progress was made with other settings ({'; '.join(parts)}). Use the same command as before with --resume, or delete {name} to start again."
+    if header.get("ids") != [case.id for case in cases]:
+        return f"The saved progress is for other questions (a different --limit, --ids or split). Use the same command as before with --resume, or delete {name} to start again."
+    return ""
+
+
 # ---------- the loop ----------
 
 def case_line(number, total, item):
@@ -116,55 +218,71 @@ def case_line(number, total, item):
     return f"[{number}/{total}] {short_id(item['id'])} {item['doc'][:24]:24} " + " | ".join(parts) + f" | {cents:.4f} cents"
 
 
-def run_cases(cases, answer_fn, judge_fn=None, say=print):
+def run_cases(cases, answer_fn, judge_fn=None, say=print, kept=None, on_item=None):
     """Answer, check and judge every case. Returns (items, stopped reason, seconds).
 
     One bad question does not stop the run: its error is saved in its item. The spend fuse stops the run,
-    and so do 3 errors one after another. What was done is kept.
+    and so do 3 errors one after another, and so does Ctrl+C. What was done is kept.
+    kept     items finished by an earlier try of the same run, by question id: they are not asked again (turn 7, --resume)
+    on_item  called with each new item as soon as it is finished, so that the run can be saved question by question (turn 7)
     """
+    kept = kept or {}
     items, in_a_row, stopped, started = [], 0, "", time.time()
-    for number, case in enumerate(cases, start=1):
-        item = {
-            "id": case.id, "split": case.split, "company": case.company, "doc": case.doc, "doc_type": case.doc_type,
-            "question_type": case.question_type, "reasoning_type": case.reasoning_type,
-            "evidence": [[doc, page] for doc, page in case.pages],
-            "error": "", "judge_error": "", "answer": None, "marks": None, "judge": None,
-        }
-        try:
-            record = answer_fn(case.question).to_dict(include_text=True)
-            marks = code_checks.run_checks(case, record)
-        except llm.BudgetStop as err:
-            stopped = str(err)
-            say(f"STOP: {stopped}")
-            break
-        except Exception as err:  # noqa: BLE001 - one bad question must not stop the others
-            item["error"] = f"{type(err).__name__}: {str(err)[:200]}"
-            items.append(item)
-            say(f"[{number}/{len(cases)}] {short_id(case.id)} ERROR {item['error']}")
-            in_a_row += 1
-            if in_a_row >= MAX_ERRORS_IN_A_ROW:
-                stopped = f"{MAX_ERRORS_IN_A_ROW} errors one after another, the last one: {item['error']}"
+    try:
+        for number, case in enumerate(cases, start=1):
+            if case.id in kept:
+                items.append(kept[case.id])
+                in_a_row = 0
+                say(f"[{number}/{len(cases)}] {short_id(case.id)} kept from the saved progress")
+                continue
+            item = {
+                "id": case.id, "split": case.split, "company": case.company, "doc": case.doc, "doc_type": case.doc_type,
+                "question_type": case.question_type, "reasoning_type": case.reasoning_type,
+                "evidence": [[doc, page] for doc, page in case.pages],
+                "error": "", "judge_error": "", "answer": None, "marks": None, "judge": None,
+            }
+            try:
+                record = answer_fn(case.question).to_dict(include_text=True)
+                marks = code_checks.run_checks(case, record)
+            except llm.BudgetStop as err:
+                stopped = str(err)
                 say(f"STOP: {stopped}")
                 break
-            continue
-        in_a_row = 0
-        record.pop("question", None)  # the question text is not saved
-        record.pop("raw", None)  # neither is the raw reply
-        item["answer"] = record
-        item["marks"] = {name: mark.to_dict() for name, mark in marks.items()}
-        fuse = False
-        if judge_fn:
-            try:
-                item["judge"] = {name: verdict.to_dict() for name, verdict in judge_fn(case, record).items()}
-            except llm.BudgetStop as err:
-                stopped, fuse = str(err), True
-            except Exception as err:  # noqa: BLE001 - the answer is kept even when the judge fails
-                item["judge_error"] = f"{type(err).__name__}: {str(err)[:200]}"
-        items.append(item)
-        say(case_line(number, len(cases), item))
-        if fuse:
-            say(f"STOP: {stopped}")
-            break
+            except Exception as err:  # noqa: BLE001 - one bad question must not stop the others
+                item["error"] = f"{type(err).__name__}: {str(err)[:200]}"
+                items.append(item)
+                if on_item:
+                    on_item(item)
+                say(f"[{number}/{len(cases)}] {short_id(case.id)} ERROR {item['error']}")
+                in_a_row += 1
+                if in_a_row >= MAX_ERRORS_IN_A_ROW:
+                    stopped = f"{MAX_ERRORS_IN_A_ROW} errors one after another, the last one: {item['error']}"
+                    say(f"STOP: {stopped}")
+                    break
+                continue
+            in_a_row = 0
+            record.pop("question", None)  # the question text is not saved
+            record.pop("raw", None)  # neither is the raw reply
+            item["answer"] = record
+            item["marks"] = {name: mark.to_dict() for name, mark in marks.items()}
+            fuse = False
+            if judge_fn:
+                try:
+                    item["judge"] = {name: verdict.to_dict() for name, verdict in judge_fn(case, record).items()}
+                except llm.BudgetStop as err:
+                    stopped, fuse = str(err), True
+                except Exception as err:  # noqa: BLE001 - the answer is kept even when the judge fails
+                    item["judge_error"] = f"{type(err).__name__}: {str(err)[:200]}"
+            items.append(item)
+            if on_item:
+                on_item(item)
+            say(case_line(number, len(cases), item))
+            if fuse:
+                say(f"STOP: {stopped}")
+                break
+    except KeyboardInterrupt:
+        stopped = "Stopped with Ctrl+C. The finished questions are kept."
+        say(f"STOP: {stopped}")
     return items, stopped, time.time() - started
 
 
@@ -212,6 +330,7 @@ def main(argv=None, answer_fn=None, judge_fn=None):
     parser.add_argument("--no-judge", action="store_true", help="code checks only: no judge calls")
     parser.add_argument("--final", action="store_true", help="needed to open the holdout")
     parser.add_argument("--again", action="store_true", help="open the holdout a second time")
+    parser.add_argument("--resume", action="store_true", help="go on with a run that was cut short: the finished questions are kept from results\\runs\\<name>.progress.jsonl and only the missing ones are asked")
     args = parser.parse_args(argv)
 
     if not re.fullmatch(r"[A-Za-z0-9_-]+", args.tag):
@@ -222,7 +341,7 @@ def main(argv=None, answer_fn=None, judge_fn=None):
         if not args.final:
             sys.exit("The holdout is opened once, in the last run, to check that the settings did not just fit the test. Add --final when that time has come.")
         done = sorted(report.runs_dir().glob("*_holdout*.json")) if report.runs_dir().exists() else []
-        if done and not args.again:
+        if done and not args.again and not args.resume:  # turn 7: --resume goes on with the run that opened it (it needs that run's progress file)
             sys.exit(f"The holdout was already opened ({done[0].name}). Opening it again makes it a second test set. Add --again only if you really mean it.")
     try:
         everything = load_cases(args.split)
@@ -247,8 +366,22 @@ def main(argv=None, answer_fn=None, judge_fn=None):
     use_pages = config.PAGE_CONTEXT if args.page_context is None else args.page_context == "on"
     near = int(getattr(config, "NEIGHBOR_PAGES", 0)) if args.neighbors is None else {"off": 0, "on": 1, "2": 2}[args.neighbors]
     near = near if use_pages and args.mode == "plain" else 0  # the pages next to the whole pages need whole pages, and the agent does its own reading
-    total, bot_part, judge_part = estimate_cents(len(cases), judge_model, args.mode, use_rewrite, near)
+    run_file = run_name(args.tag, args.split, args.limit, len(cases) if args.ids else 0)
+    progress_file = progress_path(report.runs_dir() / run_file)
+    header, saved = None, []
+    if args.resume:  # turn 7: go on with a run that was cut short
+        header, saved = read_progress(progress_file)
+    elif progress_file.exists():
+        sys.exit(
+            f"A run of this name was cut short. Finished questions kept in {progress_file.name}: {count_progress(progress_file)}. "
+            f"Add --resume to ask only the missing questions, or delete the file to start again:  Remove-Item \"{progress_file}\""
+        )
+    kept = {item["id"]: item for item in saved if finished(item, bool(judge_model))}
+    kept = {case.id: kept[case.id] for case in cases if case.id in kept}
+    total, bot_part, judge_part = estimate_cents(len(cases) - len(kept), judge_model, args.mode, use_rewrite, near)
     print(f"{len(cases)} {args.split} questions, tag {args.tag}. Judge: {judge_model or 'none (code checks only)'}.")
+    if kept:
+        print(f"Resuming from {progress_file.name}: finished questions kept {len(kept)}, asked now {len(cases) - len(kept)}.")
     print(
         f"COLAB: no | MODEL: unchanged ({config.EMBED_MODEL}, {config.EMBED_DIM} numbers) | "
         f"CLAUDE COST: about {total:.2f} cents (bot {bot_part:.2f}, judge {judge_part:.2f}), rough"
@@ -280,6 +413,10 @@ def main(argv=None, answer_fn=None, judge_fn=None):
         }
         if near:
             settings["neighbors"] = near
+        if header is not None:  # turn 7: a resume must be the same run, with the same settings and the same questions
+            problem = resume_problem(header, settings, cases, progress_file.name)
+            if problem:
+                sys.exit(problem)
         if answer_fn is None and args.mode == "agent":
             from bot import agent as bot_agent
 
@@ -291,13 +428,25 @@ def main(argv=None, answer_fn=None, judge_fn=None):
         if not judge_model:
             judge_fn = None
         print("The first search loads the embedding model, please wait ...\n")
-        items, stopped, seconds = run_cases(cases, answer_fn, judge_fn)
+        warned = []
+        if header is None and not start_progress(progress_file, settings, cases):
+            warned.append(True)
+            print(f"WARNING: {progress_file.name} could not be written, so a cut run could not be resumed.")
+
+        def keep(item):  # turn 7: every finished question is saved at once
+            if not add_progress(progress_file, item) and not warned:
+                warned.append(True)
+                print(f"WARNING: {progress_file.name} could not be written, so a cut run could not be resumed.")
+
+        items, stopped, seconds = run_cases(cases, answer_fn, judge_fn, kept=kept, on_item=keep)
     finally:
         for name, value in before.items():
             setattr(config, name, value)
 
     partial = len(items) < len(everything)
     run = build_run(args.tag, args.split, args.limit, partial, stopped, settings, items, seconds)
+    if kept:
+        run["resumed"] = len(kept)  # turn 7: this many questions were kept from the saved progress of an earlier try
     path = report.runs_dir() / run_name(args.tag, args.split, args.limit, len(cases) if args.ids else 0)
 
     save_run(run, path)
@@ -311,6 +460,10 @@ def main(argv=None, answer_fn=None, judge_fn=None):
     if lookup_note(items):
         print(lookup_note(items))
     print(f"Ledger: {llm.spent_cents():.3f} of {config.FUSE_CENTS} cents used.")
+    if stopped:
+        print(f"The finished questions are kept in {progress_file.name}. Run the same command with --resume to ask only the missing ones.")
+    else:
+        remove_progress(progress_file)
     print("Next: read every wrong answer, and write one line each in results\\failure_notes.md (see the report).")
     if stopped:
         sys.exit(1)

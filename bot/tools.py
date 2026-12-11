@@ -144,9 +144,11 @@ def catalog():
 
 def fetch_page(doc, page, levels, client=None, collection=None):
     """The pieces of one page, joined into one Hit. Empty list when there is none (or the role may not read it)."""
-    from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
-
     from retrieval import search as search_module
+
+    if search_module.backend() == "pgvector":  # turn 4: the same page from Postgres, with the same role levels
+        return join_page(search_module.pg_page_hits(doc, page, levels))
+    from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 
     must = [FieldCondition(key="doc", match=MatchValue(value=doc)), FieldCondition(key="page", match=MatchValue(value=page))]
     if levels is not None:
@@ -207,7 +209,10 @@ class Tools:
         if args.get("year"):
             options["year"] = args["year"]
         if self.search_fn is None:
-            from retrieval.search import search as search_fn
+            from bot import recover
+            from retrieval.search import search as plain_search
+
+            search_fn = recover.retrying(plain_search)  # turn 7: a lost Qdrant connection is tried again (3 tries)
         else:
             search_fn = self.search_fn
         return self._pieces_result("search_filings", args, search_fn(args["query"], **options), "No pieces found.")

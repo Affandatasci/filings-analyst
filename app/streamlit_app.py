@@ -127,7 +127,9 @@ def main():
     pages = [
         st.Page(chat_page, title="Ask the filings", icon="💬", default=True),
         st.Page(str(Path(__file__).with_name("dashboard.py")), title="Scores and monitor", icon="📊"),
+        st.Page(str(Path(__file__).with_name("sql_report_page.py")), title="SQL report", icon="📈"),
     ]
+    pages.append(st.Page(str(Path(__file__).with_name("evals_lab_page.py")), title="Evals lab", icon="\U0001f9ea"))  # turn 7
     st.navigation(pages).run()
 
 

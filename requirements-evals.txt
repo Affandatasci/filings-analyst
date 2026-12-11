@@ -1,0 +1,10 @@
+# Turn 6: the two libraries of  python -m evals.frameworks . They are NOT in requirements.txt: they pull in many packages that can clash with the ones of the app.
+# Use a separate virtual environment, from the project folder:
+#     python -m venv ai_env_evals
+#     ai_env_evals\Scripts\activate
+#     pip install -r requirements.txt -r requirements-evals.txt
+# Both are used with a free Groq model (GROQ_API_KEY in .env), never with an OpenAI key.
+# The NLI check (python -m evals.nli_check) needs neither of them: it uses sentence-transformers from requirements.txt.
+# These two versions are the ones the tests of turn 6 were run with.
+deepeval==4.3.7
+ragas==0.4.4

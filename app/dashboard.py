@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import config  # noqa: E402
 from evals import report  # noqa: E402
-from monitor import metrics, store  # noqa: E402
+from monitor import charts, metrics, store  # noqa: E402
 from scripts import check_scores  # noqa: E402
 
 SHOWN_FAILURES = 20
@@ -58,6 +58,40 @@ def failure_table(records, show_questions=False, limit=SHOWN_FAILURES):
             table.append({"Time": item["created_at"][:16].replace("T", " "), "Role": item.get("role"), "Mode": item.get("mode"), "Why": ", ".join(reasons),
                          "Question": str(item.get("question"))[:120] if show_questions else "(hidden on the public page)"})
     return table[:limit]
+
+
+TREND_DAYS = 56  # eight weeks
+
+
+def change_text(value, places):
+    """A change as text for st.metric ("+1.5"), or None when there is no earlier week to compare with."""
+    return None if value is None else f"{value:+.{places}f}"
+
+
+def trend_section(now):
+    """Turn 2: tiles and charts for the cost per answer, the slowest 1 in 20 and the weekly drift, from the last eight weeks of the log."""
+    records = store.requests_between(now - timedelta(days=TREND_DAYS))
+    weeks = charts.weekly_drift(records)
+    if not weeks:
+        return
+    latest = weeks[-1]
+    st.subheader("Trends (last 8 weeks, UTC)")
+    columns = st.columns(4)
+    columns[0].metric("Cost per answer, latest week (cents)", f"{latest['avg_cents']:.4f}", delta=change_text(latest["avg_cents_change"], 4), delta_color="inverse")
+    columns[1].metric("Slowest 1 in 20, latest week (seconds)", f"{latest['p95_seconds']:.1f}", delta=change_text(latest["p95_change"], 1), delta_color="inverse")
+    columns[2].metric("No citation, out of 100, latest week", latest["no_citation_per_100"], delta=change_text(latest["no_citation_change"], 1), delta_color="inverse")
+    columns[3].metric("Thumbs down, out of 100, latest week", "-" if latest["thumbs_down_per_100"] is None else latest["thumbs_down_per_100"])
+    cost = charts.wide(charts.cost_per_task(records), "day", "mode", "avg_cents")
+    st.caption("Cost per answer by day (cents)")
+    st.bar_chart(cost, x="day", y=[name for name in cost if name != "day"])
+    slow = charts.wide(charts.p95_by_day(records), "day", "mode", "p95_seconds")
+    st.caption("Slowest 1 in 20 by day (seconds)")
+    st.line_chart(slow, x="day", y=[name for name in slow if name != "day"])
+    drift = {"week": [item["week"] for item in weeks], "No citation": [item["no_citation_per_100"] for item in weeks]}
+    if any(item["thumbs_down_per_100"] is not None for item in weeks):  # a chart column with nothing in it makes Streamlit complain
+        drift["Thumbs down"] = [item["thumbs_down_per_100"] for item in weeks]
+    st.caption("Weekly drift of the live answers (out of 100)")
+    st.line_chart(drift, x="week", y=[name for name in drift if name != "week"])
 
 
 def page():
@@ -115,6 +149,7 @@ def page():
             st.success("No alert fires.")
         with st.expander("The alert rules"):
             st.write("\n".join(f"- {rule}" for rule in metrics.RULES))
+        trend_section(now)
         st.subheader("Recent failures")
         failures = failure_table(records, config.SHOW_QUESTIONS)
         if failures:

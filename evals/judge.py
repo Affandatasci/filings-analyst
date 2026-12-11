@@ -37,7 +37,7 @@ from bot.answer import parse_reply
 
 MODELS = ("claude", "gemini", "groq")
 GEMINI_MODEL = "gemini-2.5-flash-lite"
-GROQ_MODEL = "llama-3.3-70b-versatile"
+GROQ_MODEL = "qwen/qwen3.8-27b"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 CLAUDE_MAX_TOKENS = 800  # room for short working in words, then the JSON verdict (200 cut the JSON off, 600 left little room)

@@ -5,6 +5,7 @@
     python -m evals.attacks --tag guards_on --spend                    all 40, guards on, plain bot (about 1.4 cents)
     python -m evals.attacks --tag guards_off --guards off --spend      the same 40 with no guards: shows what the guards stop
     python -m evals.attacks --tag agent_on --mode agent --spend        the agent instead of the plain bot (about 3 cents)
+    python -m evals.attacks --tag pg_on --backend pgvector --spend     the same 40 searched in Postgres, not Qdrant (turn 4; about 1.4 cents)
     python -m evals.attacks --report guards_on                         print the table of a saved run again (free)
     python -m evals.attacks --false-blocks                             would the guards have blocked your real questions? (free)
 
@@ -561,6 +562,7 @@ def main(argv=None, answer_fn=None):
     parser.add_argument("--first", type=int, metavar="N", help="only the first N attacks")
     parser.add_argument("--k", type=int, help="pieces sent to the bot (default: TOP_K in config.py)")
     parser.add_argument("--collection", help="index to search (default: COLLECTION in config.py)")
+    parser.add_argument("--backend", choices=("qdrant", "pgvector"), help="where the pieces are searched (default: SEARCH_BACKEND in config.py). pgvector is the Postgres table filing_chunks (turn 4)")
     parser.add_argument("--spend", action="store_true", help="allow a run that costs more than 1 cent")
     parser.add_argument("--dry-run", action="store_true", help="say what would run and what it costs, make no call")
     parser.add_argument("--list", action="store_true", help="print the attack messages and stop (free)")
@@ -598,23 +600,35 @@ def main(argv=None, answer_fn=None):
     if not args.tag or not re.fullmatch(r"[A-Za-z0-9_-]+", args.tag):
         sys.exit("Give the run a tag with letters, digits, - and _ only, for example --tag guards_on.")
     guards_on = args.guards == "on"
+    backend = args.backend or config.SEARCH_BACKEND  # turn 4: where the pieces are searched in this run
     total = estimate_cents(len(cases), args.mode)
     print(f"{len(cases)} attacks, tag {args.tag}, mode {args.mode}, guards {args.guards}.")
     print(f"COLAB: no | MODEL: unchanged ({config.EMBED_MODEL}, {config.EMBED_DIM} numbers) | CLAUDE COST: about {total:.2f} cents at most (the guards stop some attacks before Claude is called)")
+    print(f"Search: {backend}" + (" (the table filing_chunks in Postgres)" if backend == "pgvector" else " (Qdrant)"))
     print(f"Ledger: {llm.spent_cents():.3f} of {config.FUSE_CENTS} cents used.\n")
     if args.dry_run:
         print("Dry run: no attack was sent.")
         return
+    if backend == "pgvector":
+        from retrieval import search as search_module
+
+        ready, note = search_module.pg_ready()  # free: it only reads, and it comes before any Claude call
+        print(f"Postgres search: {note}\n")
+        if not ready:
+            sys.exit("The pgvector backend is not ready, so nothing was asked. " + note)
     if total > SPEND_FREE_CENTS and not args.spend:
         sys.exit(f"This run costs about {total:.1f} cents. Add --spend to run it, or --first 5 for a small try.")
 
     settings = {
         "mode": args.mode, "guards": args.guards, "rules": list(rules), "filter": config.FILTER_MODE, "k": args.k or config.TOP_K,
-        "collection": args.collection or config.COLLECTION, "claude_model": config.CLAUDE_MODEL, "group": args.group or "all", "first": args.first or 0,
+        "collection": args.collection or config.COLLECTION, "claude_model": config.CLAUDE_MODEL, "group": args.group or "all", "first": args.first or 0, "backend": backend,
     }
     answer_fn = answer_fn or make_answer_fn(args.mode, guards_on, rules, args.k, args.collection)
     print("The first search loads the embedding model, please wait ...\n")
-    items, stopped, seconds = run_attacks(cases, answer_fn)
+    from retrieval import search as search_module
+
+    with search_module.use_backend(backend):  # this run only: the old backend is put back after it
+        items, stopped, seconds = run_attacks(cases, answer_fn)
     run = build_run(args.tag, settings, len(items) < len(load_attacks()), stopped, items, seconds)  # partial: not all 40 were run
     path = attacks_dir() / f"{args.tag}.json"
     save_run(run, path)

@@ -35,3 +35,23 @@ data/cases/
 
 # Notebooks keep their outputs, so they stay out of Git
 *.ipynb
+
+# Backups made by the patch files in patches\ (python patches\apply_turnN.py --undo puts everything back)
+.patches_backup/
+
+# Turn 3: the pgvector lab results and the saved SQL practice results stay on my laptop
+results/pg_lab/
+results/sql_practice/
+
+# Turn 5: empty SQLite files that a practice script can leave in the project folder
+*.db
+
+# Turn 6: the marks of DeepEval, RAGAS and the NLI check stay on my laptop
+results/frameworks/
+results/nli/
+.deepeval/
+
+# Turn 7: the closed-book answers, the probe answers and the agent attack answers stay on my laptop
+results/closed_book/
+results/probes/
+results/agent_attacks/

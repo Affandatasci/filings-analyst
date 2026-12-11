@@ -31,11 +31,11 @@ class Outcome:
 
 def failed_answer(question, role, err):
     """An Answer that stands in for a crash, so the visitor sees one plain sentence and the log still gets a record."""
-    from bot import llm
+    from bot import recover
     from bot.answer import Answer
 
-    log.warning("a question failed (%s)", type(err).__name__)
-    text = "The project's Claude budget is used up, so the demo is paused." if isinstance(err, llm.BudgetStop) else "Something went wrong on our side. Please try again later."
+    log.warning(f"a question failed ({type(err).__name__}, kind {recover.kind_of(err)})")
+    text = recover.visitor_text(err)  # turn 7: one plain sentence for each kind of failure, never a key, a host or a raw error
     return Answer(question, text, [], False, [], format_ok=True, skipped_reason="error", role=role, blocked="error:" + type(err).__name__)
 
 
@@ -86,6 +86,9 @@ def main(argv=None, ask_fn=None, client=None):
         result = outcome.result
         print(f"{number}. {result.answer[:110]!r}  ({result.cost_cents:.4f} cents, {result.seconds:.1f} s, "
               f"{'blocked: ' + result.blocked if result.blocked else 'logged as ' + str(outcome.request_id)})")
+        facts = store.search_facts(result)
+        if facts["queries"]:
+            print("   searched: " + " | ".join(facts["queries"])[:240] + ("   [" + facts["search_problem"] + "]" if facts["search_problem"] else ""))
     tracing.flush()
     print(f"\n{saved} of {len(questions)} questions were saved in the log.")
     return 0

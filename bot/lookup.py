@@ -126,15 +126,39 @@ def clean_query(line, question=""):
     return text[:MAX_QUERY_CHARS]
 
 
+ASKED_BACK = "the rewrite asked a question back; that line was not searched"
+ASKS_BACK = re.compile(
+    r"\bplease\b|\bsorry\b|\bapologi[sz]e"
+    r"|\b(?:could|can|would|will|do|did) you\b|\byou(?:r|'re|'ve|'d)?\b"
+    r"|\bI (?:need|cannot|can't|can not|could not|couldn't|am|do not|don't|would|notice|see|have|must)\b|\bI'(?:m|ve|d|ll)\b"
+    r"|\b(?:unable|not able) to\b|\bcannot (?:determine|identify|tell|write|create|find)\b|\bclarif|\bmore (?:information|context|details)\b"
+    r"|\b(?:does not|doesn't|did not|didn't|is not|isn't|was not|wasn't) (?:name|mention|specify|say|state|include|contain|clear|given|provided)\b"
+    r"|\b(?:which|what) (?:company|firm|business|filing)\b[^.?!]{0,40}\b(?:about|mean|meant|referring|asking)\b"
+    r"|^\s*(?:unfortunately|however|without|there is no|there's no|no company)\b",
+    re.IGNORECASE,
+)
+
+
+def asks_back(line):
+    """True when a line reads like a reply to you (a question back, an apology, "please give the company") and not like a search line.
+
+    A question that names no company can make the rewrite ask for the company. That sentence must never be searched.
+    """
+    return bool(ASKS_BACK.search(" ".join(str(line or "").split())))
+
+
 def clean_queries(text, question, count, deep=None):
     """The query lines of a reply: no bullets or numbers, no quotes, no repeats, at most count. The question itself when nothing is left.
 
     deep (default config.QUERY_CLEAN) also takes out markdown, a label such as "Query:" and a last word "search" (clean_query).
+    A line that asks you something back (asks_back) is dropped: a clarification is never searched.
     """
     deep = bool(getattr(config, "QUERY_CLEAN", False)) if deep is None else bool(deep)
     queries, seen = [], set()
     for line in str(text or "").splitlines():
         line = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", line).strip().strip("\"' ")
+        if asks_back(line):
+            continue
         if deep and line:
             line = clean_query(line, "")
         line = " ".join(line.split())[:MAX_QUERY_CHARS]
@@ -175,6 +199,8 @@ def make_queries(question, count=1, hints=True, ask_fn=None, cache=None, prompt=
         stored = cache.get(key)
         if stored and stored.get("queries"):
             kept = [clean_query(item, question) for item in stored["queries"]] if deep else list(stored["queries"])
+            if any(asks_back(item) for item in kept):  # an old cache line can be a clarification
+                return Queries([item for item in kept if not asks_back(item)] or [question], problem=ASKED_BACK)
             return Queries(kept)
     try:
         reply = (ask_fn or llm.ask)(system, f"<question>\n{question}\n</question>", max_tokens=120 if count == 1 else 200)
@@ -183,9 +209,10 @@ def make_queries(question, count=1, hints=True, ask_fn=None, cache=None, prompt=
     except Exception as err:  # noqa: BLE001 - a search with the plain question is better than no answer
         return Queries([question], problem=f"{type(err).__name__}: {str(err)[:120]}")
     queries = clean_queries(reply.text, question, count, deep)
+    asked = any(asks_back(line) for line in str(reply.text or "").splitlines())
     if cache is not None:
         cache.put(key, {"queries": queries})
-    return Queries(queries, reply.cost_cents, reply.tokens_in, reply.tokens_out)
+    return Queries(queries, reply.cost_cents, reply.tokens_in, reply.tokens_out, ASKED_BACK if asked else "")
 
 
 def merge_hits(lists, k, keep=KEEP_FIRST):
@@ -336,7 +363,10 @@ def find(question, k=None, company=None, access=None, collection=None, year=None
         reading = reader.read_question(question, mode=mode)  # the filter comes from the question you typed, not from the rewrite
         company, year = reading.company_filter, reading.year_filter
     if search_fn is None:
-        from retrieval.search import search as search_fn
+        from bot import recover
+        from retrieval.search import search as plain_search
+
+        search_fn = recover.retrying(plain_search)  # turn 7: a lost Qdrant connection is tried again (3 tries)
     result = Found()
     queries, problem = [question], ""
     if config.QUERY_REWRITE:

@@ -40,6 +40,18 @@ def wanted(source="app", sampler=random.random):
     return source != "app" or sampler() < 1 / max(int(config.TRACE_ONE_IN), 1)
 
 
+def search_outputs(result):
+    """What the search did, for the trace: the search lines, the pages sent whole, why a rewrite fell back, the model and the Claude calls. Never raises."""
+    try:
+        from monitor import store
+
+        facts = store.search_facts(result)
+        return {"queries": facts["queries"], "whole_pages": facts["whole_pages"], "search_problem": facts["search_problem"],
+                "model": str(getattr(result, "model", "") or ""), "calls": int(getattr(result, "calls", 0) or 0)}
+    except Exception:  # noqa: BLE001 - a trace must not stop an answer
+        return {}
+
+
 class Span:
     """What trace() gives you. finish(result) writes the outcome on the trace; without a trace it does nothing."""
 
@@ -54,6 +66,7 @@ class Span:
                 "answer": result.answer, "citations": result.citations, "found": result.found, "blocked": result.blocked,
                 "cost_cents": round(result.cost_cents, 5), "seconds": round(result.seconds, 3), "steps": len([e for e in result.events if e.get("stage") == "agent"]),
                 "pieces": [f"{hit.doc} p{hit.page}" for hit in result.hits],
+                **search_outputs(result),
             })
         except Exception as err:  # noqa: BLE001
             log.warning("a trace could not be completed (%s)", type(err).__name__)

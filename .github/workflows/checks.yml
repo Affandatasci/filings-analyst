@@ -1,6 +1,9 @@
-# Step 4.6: the push check.
-#   On every push and pull request: the tests and the score check. It installs only light libraries and never calls Claude.
-#   Every Monday: one ping to Qdrant and one to Supabase, so the free projects do not go to sleep.
+# Step 4.6 and turn 1: the push check, the deploy branch and the nightly ping.
+#   On every push and pull request: the guard on every tracked file, the tests (the SQL view tests run on a Postgres 16 that the job starts) and the score check. It installs only light libraries
+#   (requirements-ci.txt) and never calls Claude.
+#   After a push to main that passed: the deploy branch moves to that commit. The Streamlit app is pointed at the deploy branch once
+#   (docs/mlops.md), so a push that fails the checks never reaches the public page.
+#   Every night: one ping to Qdrant and one to Supabase, so the free projects do not go to sleep.
 #   By hand: GitHub, Actions tab, checks, Run workflow. That runs the two pings once.
 # The keys for the pings are GitHub secrets, set once: Settings, Secrets and variables, Actions, New repository secret
 # (QDRANT_URL, QDRANT_API_KEY, SUPABASE_URL, SUPABASE_KEY). They are never written in this file.
@@ -8,27 +11,99 @@ name: checks
 
 on:
   push:
+    branches-ignore:
+      - deploy
   pull_request:
   schedule:
-    - cron: "23 4 * * 1"
+    - cron: "23 4 * * *"
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   tests:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg2://postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
       - name: Install the light libraries only
-        run: pip install pytest python-dotenv qdrant-client pymupdf numpy httpx anthropic
+        run: pip install -r requirements-ci.txt
+      - name: Guard (no keys, PDFs, question files or big files in Git)
+        run: python scripts/guard_commit.py --tracked
       - name: Tests (heavy libraries are skipped)
         run: python -m pytest -q
       - name: Score check (reads results/baseline_scores.json and results/latest_scores.json)
         run: python scripts/check_scores.py
+
+  pgvector:
+    # Turn 3: the vector tests need a Postgres that has the pgvector extension, so this job starts one (the pgvector image).
+    # It is not in the needs of the deploy job, and a problem here never stops a deploy. When it has been green for a while, add it to those needs.
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg2://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - name: Install the light libraries only
+        run: pip install -r requirements-ci.txt
+      - name: The vector tests, the SQL practice, the views, the SQL lab and the database labs of turn 12 on a Postgres with pgvector
+        run: python -m pytest -q tests/test_pgvector.py tests/test_sql_practice.py tests/test_db_views.py tests/test_search_backend.py tests/test_sql_lab.py tests/test_sql_gaps.py tests/test_alembic_lab.py tests/test_transactions_lab.py tests/test_slow_query_lab.py tests/test_bulk_load_lab.py tests/test_async_lab.py
+
+  deploy:
+    needs: tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move the deploy branch to this commit (only after the tests passed)
+        run: git push origin "HEAD:refs/heads/deploy"
 
   ping:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

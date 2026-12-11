@@ -1,0 +1,18 @@
+# Turn 1: the light libraries that the push check installs on GitHub (see .github/workflows/checks.yml).
+# No version numbers on purpose: the check should follow the newest releases, and the heavy libraries (the embedding model, spaCy,
+# Streamlit) are left out, so their tests are skipped there.
+pytest
+python-dotenv
+qdrant-client
+pymupdf
+numpy
+httpx
+anthropic
+pyyaml
+# turn 2: the database layer and its tests
+sqlalchemy
+psycopg2-binary
+# turn 12: the migration tool and the async driver, so that the tests of turn 12 run on GitHub too
+alembic
+asyncpg
+greenlet

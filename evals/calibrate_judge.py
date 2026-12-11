@@ -12,7 +12,7 @@ gemini or groq. A second run of step 2 costs nothing (the judge keeps its answer
 pass means: the bot's answer is right (it matches the reference answer; small rounding is fine).
 At least 6 of the 20 should be fail by your reading. If the bot is too good, add answers from a weak setting (top 1):
     python -m evals.calibrate_judge --pick --weak 5 --again        (then your marks must be done again)
-Aim for agreement 85 out of 100 and catch rate 80 out of 100. With 20 answers these numbers are rough. Rewrite a judge rule at
+Aim for agreement 85 out of 100, catch rate 80 out of 100 and kappa 60 (agreement beyond luck, turn 6). With 20 answers these numbers are rough. Rewrite a judge rule at
 most 3 times, then freeze its version name. The questions and answers stay in data\\calibration, which is kept out of Git.
 """
 import argparse
@@ -26,6 +26,7 @@ from pathlib import Path
 import config
 from bot import answer as bot_answer
 from bot import llm
+from evals import agreement
 from evals import judge as judges
 from evals import run_eval
 from evals.cases import CaseError, load_cases
@@ -269,6 +270,9 @@ def calibrate(args, ask_fn=None, post_fn=None):
     print("(all scores are out of 100: agreement = same mark as you; catch rate = your fails that the judge also fails; false alarm = your passes that the judge fails)")
     if best:
         print(f"Agrees most with you: {best[0]} ({best[1]} out of 100). Aim: agreement {AIM_AGREEMENT}, catch rate {AIM_CATCH}. With 20 answers these numbers are rough.")
+    beyond = [(model, [(marks[i], outcome["verdicts"][i].passed) for i in ids]) for model, outcome in results.items() if not outcome["error"]]
+    if beyond:  # turn 6: kappa takes away the agreement that luck alone would give
+        print("\n".join(agreement.kappa_lines(beyond)))
     for model, outcome in results.items():
         wrong = [i for i in ids if i in outcome["verdicts"] and outcome["verdicts"][i].passed != marks[i]]
         for case_id in wrong[:10]:

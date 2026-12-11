@@ -75,6 +75,24 @@ def estimate_tokens(*texts):
     return sum(len(text) for text in texts) // 3  # a careful guess: 3 characters per token
 
 
+KEEP_PAGES = 10  # turn 6: pages of one step kept in its log
+
+
+def step_pages(hits, limit=KEEP_PAGES):
+    """The doc and page of each piece a step returned, each page once, in order. evals/step_grade.py grades a step with it."""
+    pages = []
+    for hit in hits:
+        page = [getattr(hit, "doc", ""), getattr(hit, "page", 0)]
+        if page not in pages:
+            pages.append(page)
+    return pages[:limit]
+
+
+def step_result(name, text, ok):
+    """What a calculate step returned (the number after the equals sign). Empty for every other tool and for a failed call."""
+    return text.rsplit("=", 1)[-1].strip()[:40] if name == "calculate" and ok else ""
+
+
 class Step:
     """One tool call that was made (or refused) and what came back."""
 
@@ -83,8 +101,10 @@ class Step:
         self.error, self.refused, self.repeat, self.valid = error, refused, repeat, valid
 
     def log(self, number):
+        # turn 6: pages and result are what evals/step_grade.py needs to grade a step (which pages came back, which number a calculation gave)
         return {"stage": "agent", "step": number, "tool": self.name, "args": self.args, "ok": self.ok, "valid": self.valid, "repeat": self.repeat,
-                "refused": self.refused, "pieces": len(self.hits), "error": self.error}
+                "refused": self.refused, "pieces": len(self.hits), "error": self.error, "pages": step_pages(self.hits),
+                "result": step_result(self.name, self.text, self.ok)}
 
 
 def run_agent(question, role=None, prepare_fn=None, ask_fn=None, tools=None, max_steps=MAX_STEPS, token_limit=MAX_TOKENS_IN,

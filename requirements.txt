@@ -11,3 +11,11 @@ spacy
 
 httpx
 langsmith
+
+sqlalchemy
+psycopg2-binary
+
+# turn 12: Alembic (migrations) and asyncpg with greenlet (async SQLAlchemy)
+alembic
+asyncpg
+greenlet

@@ -146,6 +146,7 @@ def review_lines(sample):
             f"## Request {item.get('id')}: {item['created_at'][:16]}, {item.get('role')}, {item.get('mode')} ({item['why']})",
             f"Question: {item.get('question')}",
             f"Answer: {str(item.get('answer'))[:700]}",
+            f"Searched: {' | '.join(item.get('queries') or []) or 'not recorded'}" + (f" ({item.get('search_problem')})" if item.get("search_problem") else ""),
             f"Cited: {cited}. Flags: {', '.join(flags) or 'none'}. {float(item.get('seconds') or 0):.1f} s, {float(item.get('cost_cents') or 0):.4f} cents.",
             f"Your failure type: {item.get('failure_type') or '(not written yet)'}", "",
         ]

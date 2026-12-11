@@ -10,7 +10,11 @@ never touch Qdrant types.
 Turn 6 (experiment 4): with mode "company" or "company+year" (or config.FILTER_MODE) the company
 and the year are read out of the question (retrieval/reader.py) and used as a filter.
 The default is "off", so nothing changes until the experiment says otherwise.
+
+Turn 4: config.SEARCH_BACKEND says where the pieces are searched, qdrant (the default) or pgvector (the Postgres table filing_chunks, read by
+db/pgvector_read.py). Both give the same Hit objects, apply the role filter inside the search, and read a whole page the same way.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -107,6 +111,113 @@ def _to_hit(point):
     )
 
 
+# ---------- turn 4: the second backend, Postgres with pgvector ----------
+
+BACKENDS = ("qdrant", "pgvector")
+
+
+def backend():
+    """The search backend named in config.SEARCH_BACKEND: qdrant or pgvector. Any other name is refused, never guessed."""
+    name = str(config.SEARCH_BACKEND or "").strip().lower()
+    if name not in BACKENDS:
+        raise ValueError(f"SEARCH_BACKEND must be {' or '.join(BACKENDS)}, not {config.SEARCH_BACKEND!r}.")
+    return name
+
+
+@contextmanager
+def use_backend(name):
+    """Search with another backend inside a with block and put the old one back after it, also when something fails."""
+    wanted = str(name or "").strip().lower()
+    if wanted not in BACKENDS:
+        raise ValueError(f"The backend must be {' or '.join(BACKENDS)}, not {name!r}.")
+    before = config.SEARCH_BACKEND
+    config.SEARCH_BACKEND = wanted
+    try:
+        yield wanted
+    finally:
+        config.SEARCH_BACKEND = before
+
+
+def pg_connection():
+    """A read only connection to the Postgres in DATABASE_URL, for the pgvector backend. Use it in a with block. The tests replace this function."""
+    from db import engine as dbengine
+
+    return dbengine.get_engine(None, read_only=True).connect()
+
+
+def _pg_problem(err):
+    """A RuntimeError with one plain sentence for a failed Postgres call. Never the raw message: it can hold the host and the user name."""
+    from db import engine as dbengine
+
+    raw = str(getattr(err, "orig", None) or err).lower()
+    if isinstance(err, dbengine.DatabaseError):
+        reason = str(err)
+    elif "filing_chunks" in raw and "does not exist" in raw:
+        reason = "the table filing_chunks is not there. Run  python -m db.pgvector copy --yes  first"
+    elif "dimensions" in raw:
+        reason = "the question vector and the vectors in filing_chunks have different sizes (was EMBED_PROFILE the same when the table was copied?)"
+    else:
+        reason = dbengine.describe_error(err)
+    return RuntimeError(f"The pgvector search failed: {reason.rstrip('. ')}. Set SEARCH_BACKEND=qdrant to go back to Qdrant.")
+
+
+def pg_ready():
+    """(True, a short note) when the pgvector backend can be used, else (False, what to do). It only reads, so a paid run can ask it first."""
+    from db import engine as dbengine
+    from db import pgvector_read
+
+    try:
+        with pg_connection() as connection:
+            return pgvector_read.ready(connection)
+    except Exception as err:  # noqa: BLE001
+        return False, (str(err) if isinstance(err, dbengine.DatabaseError) else dbengine.describe_error(err))
+
+
+def _record_to_hit(record):
+    """A Hit from one record of filing_chunks (a dict). A NULL becomes an empty text or a zero, like a payload key that is not there."""
+    return Hit(
+        score=float(record.get("score", 1.0)),
+        doc=record.get("doc") or "",
+        company=record.get("company") or "",
+        year=int(record.get("year") or 0),
+        period=record.get("period") or "",
+        type=record.get("type") or "",
+        page=int(record.get("page") or 0),
+        piece=int(record.get("piece") or 0),
+        text=record.get("text") or "",
+        source=record.get("source") or "",
+        access=record.get("access") or "",
+    )
+
+
+def _search_pgvector(vector, limit, company, year, access, collection):
+    """The same search in Postgres: the same filters, the role filter inside the search, the best pieces first."""
+    if collection and collection != config.COLLECTION:
+        raise ValueError(f"The pgvector backend has one table, filing_chunks (a copy of {config.COLLECTION}), so the index {collection!r} cannot be searched with it.")
+    from db import pgvector_read
+
+    try:
+        with pg_connection() as connection:
+            records = pgvector_read.search(connection, vector, k=limit, companies=company or None, years=year or None, access=access)
+    except ValueError:
+        raise
+    except Exception as err:  # noqa: BLE001 - one plain sentence, never the address or the user name
+        raise _pg_problem(err) from None
+    return [_record_to_hit(record) for record in records]
+
+
+def pg_page_hits(doc, page, levels):
+    """The pieces of one page from Postgres as Hit objects in page order. With backend qdrant bot.tools.fetch_page reads them from Qdrant."""
+    from db import pgvector_read
+
+    try:
+        with pg_connection() as connection:
+            records = pgvector_read.read_page(connection, doc, page, levels)
+    except Exception as err:  # noqa: BLE001
+        raise _pg_problem(err) from None
+    return [_record_to_hit(record) for record in records]
+
+
 def search(question, k=None, company=None, access=None, collection=None, client=None, embed=None, year=None, mode=None):
     """Return the k best pieces for the question, best first.
 
@@ -118,6 +229,8 @@ def search(question, k=None, company=None, access=None, collection=None, client=
     access      only pieces whose access label is in this list, for example ["public"]
     collection  another index, for example "filings_v1_plain" (experiment 3)
     client, embed   for tests: a Qdrant client and an embedding function
+
+    config.SEARCH_BACKEND (turn 4) says where the search runs: qdrant, or pgvector (the Postgres table filing_chunks). The filters mean the same in both.
     """
     if not question or not question.strip():
         raise ValueError("The question is empty.")
@@ -130,6 +243,8 @@ def search(question, k=None, company=None, access=None, collection=None, client=
     if embed is None:
         from ingest.embed import embed_texts as embed  # loads the model the first time
     vector = embed([question])[0]
+    if backend() == "pgvector":  # turn 4: the same search in Postgres
+        return _search_pgvector(vector, config.TOP_K if k is None else k, company, year, access, collection)
     points = _ask_qdrant(
         client or get_client(),
         collection or config.COLLECTION,
