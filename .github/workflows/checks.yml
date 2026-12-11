@@ -45,7 +45,7 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql+psycopg2://postgres@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
@@ -82,7 +82,7 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql+psycopg2://postgres@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
@@ -101,7 +101,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Move the deploy branch to this commit (only after the tests passed)
         run: git push origin "HEAD:refs/heads/deploy"
 
