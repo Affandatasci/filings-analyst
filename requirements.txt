@@ -10,7 +10,7 @@ presidio-analyzer==2.2.366
 spacy==3.8.18
 
 httpx==0.29.0
-langsmith==0.16.8
+langsmith==0.16.10
 
 sqlalchemy==2.1.10
 psycopg2-binary==2.9.13
