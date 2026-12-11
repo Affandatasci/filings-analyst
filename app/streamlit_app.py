@@ -123,7 +123,18 @@ def chat_page():
         st.rerun()
 
 
+@st.cache_resource(show_spinner=False)
+def warm_up_once():
+    """Turn 13: the heavy parts load once for the whole server, not once for each visitor (monitor/warmup.py)."""
+    from monitor import warmup
+
+    return warmup.warm_up()
+
+
 def main():
+    if config.WARM_UP:  # turn 13: switched on by WARM_UP = "1" in the Secrets box of the public app
+        with st.spinner("Starting up: loading the models once. This takes about a minute and only happens after the app has been asleep ..."):
+            warm_up_once()
     pages = [
         st.Page(chat_page, title="Ask the filings", icon="💬", default=True),
         st.Page(str(Path(__file__).with_name("dashboard.py")), title="Scores and monitor", icon="📊"),

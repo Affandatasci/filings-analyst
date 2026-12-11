@@ -127,7 +127,7 @@ OWASP keeps a Top 10 of the risks of apps built on language models (the 2025 lis
 |---|---|---|
 | LLM01 Prompt injection | The question is checked before it goes in. Every piece that reads like an order to the model is cut out before the model sees it. 40 attack messages test direct orders and orders hidden inside a document. | `security/guards.py`, `security/injection.py`, `evals/attacks.py` |
 | LLM02 Sensitive information disclosure | Personal data is hidden before pieces reach Claude and before a question is logged. The output check looks for secret words and personal data. 20 made-up internal files act as bait. | `security/pii.py`, `security/guards.py`, `monitor/store.py` |
-| LLM03 Supply chain | Dependabot looks at the GitHub Actions and the pip libraries every week. The libraries are not pinned to versions yet, so the pip part has little to compare until they are. | `.github/dependabot.yml`, `requirements.txt` |
+| LLM03 Supply chain | Dependabot looks at the GitHub Actions and the pip libraries every week. The libraries in `requirements.txt` are pinned to exact versions (turn 13), so the pip part can open a pull request when a newer version exists. | `.github/dependabot.yml`, `requirements.txt` |
 | LLM04 Data and model poisoning | The documents are the 37 filings and the 20 made-up files. The instruction scan runs on every piece. The models are used as they are (no training), so there is no training data to poison. | `security/injection.py` |
 | LLM05 Improper output handling | Every answer passes the output check before it is shown. It is shown as text. Nothing the model writes is run as code or put into an SQL text. | `security/guards.py`, `db/queries.py` |
 | LLM06 Excessive agency | The agent has 4 tools and all of them only read. | `bot/agent.py`, `bot/tools.py` |
@@ -214,9 +214,9 @@ To measure it yourself: `python -m evals.build_cases` makes the 103 questions, `
 - `retrieval/` search (Qdrant, or Postgres with `SEARCH_BACKEND=pgvector`), and reading the company and year out of a question
 - `evals/` the exam: cases, free code checks, the judge, the report, the experiments, the 40 attacks, the pgvector lab, kappa, step grading of the agent, DeepEval and RAGAS on a free Groq model, an NLI claim check, nDCG, a closed-book test, probes, attacks on the agent's tools, a failure drill, three more RAGAS marks
 - `security/` roles and access, the instruction scan, personal data hiding, the guards
-- `monitor/` the request log and demo limits, traces, daily numbers and alerts, chart data for the dashboard
+- `monitor/` the request log and demo limits, traces, daily numbers and alerts, chart data for the dashboard, the warm-up at start (`warmup.py`)
 - `db/` the SQL (the tables and the 11 views in `schema.sql`, the pgvector lab in `pgvector_lab.sql`, the 16 practice queries in `practice.sql`, the six SQL lab files from `filings_lab.sql` to `write_lab.sql`, the SQL top-up `gaps_lab.sql`, the Alembic revisions in `migrations`) and the SQLAlchemy and psycopg2 code (`python -m db.sql_report`, `db.pgvector`, `db.practice`, `db.psycopg2_lab`, `db.sqlalchemy_lab`, `db.alembic_lab`, `db.transactions_lab`, `db.slow_query_lab`, `db.bulk_load_lab`, `db.async_lab`, `db.async_engine`)
-- `docs/` how the checks and the deploy branch work (`mlops.md`)
+- `docs/` how the checks and the deploy branch work (`mlops.md`), how to put the app on Streamlit Community Cloud (`deploy.md`)
 - `scripts/` downloading the PDFs, the fake bait files, index checks, the score check that CI runs, the commit guard, and `push_list.py` (what is changed and not in Git yet, by turn; it only reads)
 - `tests/` the automatic tests (they run with no keys)
 - `results/` score files, experiment notes, failure notes, attack notes (run files stay on my laptop)
@@ -236,7 +236,7 @@ The 37 filings and the questions come from FinanceBench by Patronus AI, shared u
 - The database labs of turn 12 run on made-up data in a schema of their own. I have not used Alembic on the real tables, the shop of the SQL top-up is not real sales data, and the three more RAGAS marks have not been run on the full test set.
 - All questions come from one data set. Real customers ask differently.
 - The 40 attacks are my own and the checker was changed once after the first agent results (written down in `results/attack_notes.md`).
-- It is not deployed yet. Before it goes live I still need to pin the package versions in `requirements.txt` and add a warm-up call.
+- It is not deployed yet. The package versions are pinned and the app can load its models when it starts (the setting `WARM_UP`, see `docs\deploy.md`). I have not yet watched it run on the free Streamlit host, so its memory use, its sleep after a quiet time and the money limits there are untested.
 
 ## Author
 

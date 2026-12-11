@@ -232,7 +232,7 @@ def test_the_new_setting_and_libraries_are_listed_everywhere():
     assert hasattr(config, "DATABASE_URL")
     assert "DATABASE_URL=" in (ROOT / "env.example").read_text(encoding="utf-8")
     for name in ("requirements.txt", "requirements-ci.txt"):
-        listed = {line.strip().lower() for line in (ROOT / name).read_text(encoding="utf-8").splitlines()}
+        listed = {line.strip().lower().split("==")[0] for line in (ROOT / name).read_text(encoding="utf-8").splitlines()}  # turn 13: requirements.txt has exact versions
         assert {"sqlalchemy", "psycopg2-binary"} <= listed, name
 
 

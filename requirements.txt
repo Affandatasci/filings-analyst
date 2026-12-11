@@ -1,21 +1,25 @@
-python-dotenv
-anthropic
-qdrant-client
-pymupdf
-sentence-transformers
+python-dotenv==1.2.4
+anthropic==2.17.0
+qdrant-client==1.20.0
+pymupdf==2.2
+sentence-transformers==6.3.0
 
-pytest
-streamlit
-presidio-analyzer
-spacy
+pytest==9.2.0
+streamlit==1.68.0
+presidio-analyzer==2.2.366
+spacy==3.8.18
 
-httpx
-langsmith
+httpx==0.29.0
+langsmith==0.16.8
 
-sqlalchemy
-psycopg2-binary
+sqlalchemy==2.1.10
+psycopg2-binary==2.9.13
 
 # turn 12: Alembic (migrations) and asyncpg with greenlet (async SQLAlchemy)
-alembic
-asyncpg
-greenlet
+alembic==1.20.1
+asyncpg==0.32.0
+greenlet==3.5.6
+
+# turn 13: the exact versions above are the ones of the venv ai_env_evals, where the tests pass. The libraries that these pull in (torch, numpy and so on) are not pinned.
+# turn 13: the small English model of spaCy, for the privacy check. Version 3.8.0 is made for spaCy 3.8.
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl

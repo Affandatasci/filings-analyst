@@ -109,6 +109,7 @@ MAX_QUESTION_CHARS = 500  # the input guard refuses longer questions
 DEMO_NOTICE = "Public SEC filings. Not investment advice. The role switch is a demo, not a login."
 TRACE_ONE_IN = 5  # the public app sends 1 trace in 5 to LangSmith; eval runs send every one
 SHOW_QUESTIONS = _secret("SHOW_QUESTIONS") == "1"  # the dashboard lists what visitors typed only when this is set (your laptop), never on the public page
+WARM_UP = _secret("WARM_UP") == "1"  # turn 13: the public app loads its models once when it starts (monitor/warmup.py). Set WARM_UP = "1" in the Secrets box. Off on your laptop and in the tests
 
 # ---- Pass lines (step 2.9): a score in points out of 100 that must be reached ----
 # Each one is the baseline minus 5 points. After step 2.8 run:  python scripts\check_scores.py --show-lines

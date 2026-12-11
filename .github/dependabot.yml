@@ -1,7 +1,7 @@
 # Turn 1: GitHub looks once a week for newer versions and opens a pull request for each.
 # The checks in .github/workflows/checks.yml run on that pull request, so you see whether the new version breaks anything.
-# Note: for Python libraries it can only bump a library that has a version number in requirements.txt (yours have none yet),
-# so today it watches the versions of the GitHub Actions. docs/mlops.md says how to pin a library.
+# Note: for Python libraries it can only bump a library that has a version number in requirements.txt. Since turn 13 they have one,
+# so it watches the libraries and the versions of the GitHub Actions. docs/mlops.md says how to pin a library.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
