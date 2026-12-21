@@ -1,6 +1,6 @@
 python-dotenv==1.2.4
 anthropic==2.17.0
-qdrant-client==1.20.0
+qdrant-client==1.20.1
 pymupdf==2.2
 sentence-transformers==6.3.0
 
